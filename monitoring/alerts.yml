@@ -1,27 +1,26 @@
-@"
 groups:
   - name: sentimentai
     rules:
       - alert: HighLatency
         expr: |
           histogram_quantile(0.99,
-            rate(sentiment_prediction_duration_seconds_bucket[5m])
+            sum by (le) (rate(sentiment_prediction_duration_seconds_bucket[5m]))
           ) > 0.5
         for: 2m
         labels:
           severity: warning
         annotations:
-          summary: 'Latence p99 elevee sur SentimentAI'
+          summary: "SentimentAI p99 prediction latency above 500 ms"
 
       - alert: HighErrorRate
         expr: |
-          rate(http_requests_total{status=~"5.."}[5m])
-          / rate(http_requests_total[5m]) * 100 > 5
+          sum(rate(http_requests_total{status=~"5.."}[5m]))
+          / sum(rate(http_requests_total[5m])) * 100 > 5
         for: 1m
         labels:
           severity: critical
         annotations:
-          summary: "Taux d'erreurs 5xx > 5%"
+          summary: "SentimentAI 5xx error rate above 5%"
 
       - alert: LowConfidenceScore
         expr: avg(sentiment_confidence_score) < 0.85
@@ -29,5 +28,12 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: 'Modele peu confiant - verifier le drift'
-"@ | Set-Content monitoring\alerts.yml
+          summary: "Model confidence is low: check for drift"
+
+      - alert: SentimentApiDown
+        expr: up{job="sentiment-ai"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Prometheus cannot scrape the SentimentAI API"

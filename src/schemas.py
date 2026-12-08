@@ -8,5 +8,5 @@ class PredictionRequest(BaseModel):
 
 class PredictionResponse(BaseModel):
     label: Literal["POSITIVE", "NEGATIVE", "NEUTRAL"]
-    score: float
+    score: float = Field(..., ge=0.0, le=1.0)
     text: str

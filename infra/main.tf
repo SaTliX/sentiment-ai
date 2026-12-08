@@ -7,24 +7,23 @@ terraform {
   }
 }
 
-# Windows avec Docker Desktop
+# Docker host: the Unix socket by default, see variables.tf
 provider "docker" {
   host = var.docker_host
 }
 
-# Reseau Docker partage Jenkins / SonarQube / SentimentAI
-# Ce reseau existe deja depuis le TP2/TP3
+# Network shared by Jenkins, SonarQube, the API and monitoring
 resource "docker_network" "cicd" {
   name = "cicd-network"
 }
 
-# Image Docker SentimentAI -- image LOCALE buildee par Jenkins
+# Image built locally by Jenkins, tagged with the commit SHA
 resource "docker_image" "sentiment" {
   name         = "sentiment-ai:${var.image_tag}"
   keep_locally = true
 }
 
-# Conteneur staging
+# Staging container
 resource "docker_container" "sentiment_staging" {
   name    = var.container_name
   image   = docker_image.sentiment.image_id
@@ -37,6 +36,7 @@ resource "docker_container" "sentiment_staging" {
   ports {
     internal = 8000
     external = var.app_port
+    ip       = "127.0.0.1"
   }
 
   env = [
@@ -45,7 +45,7 @@ resource "docker_container" "sentiment_staging" {
   ]
 
   healthcheck {
-    test     = ["CMD", "curl", "-f", "http://localhost:8000/health"]
+    test     = ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
     interval = "30s"
     timeout  = "10s"
     retries  = 3

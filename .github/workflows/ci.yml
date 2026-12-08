@@ -1,0 +1,103 @@
+# Public mirror of the Jenkins pipeline checks (Jenkins itself runs on a private host).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Lint, tests and dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - run: flake8 src/ tests/ --max-line-length=100
+      - run: pytest tests/ -v --cov=src --cov-report=term-missing --cov-fail-under=90
+      - run: pip-audit -r requirements.txt --progress-spinner off
+
+  image:
+    name: Image build, Trivy gate and runtime checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests inside the test stage
+        run: |
+          docker build --target test -t sentiment-ai:test .
+          docker run --rm sentiment-ai:test
+      - name: Build the runtime image
+        run: docker build --target runtime -t sentiment-ai:ci .
+      - name: Trivy (blocking on fixable HIGH/CRITICAL and secrets)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.77.0 image \
+            --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 sentiment-ai:ci
+      - name: Runs as non-root on a read-only filesystem
+        run: |
+          test "$(docker image inspect -f '{{.Config.User}}' sentiment-ai:ci)" = "10001"
+          ! docker run --rm sentiment-ai:ci sh -c 'test -d tests || command -v curl'
+          docker run -d --name api --read-only --cap-drop ALL -p 127.0.0.1:8001:8000 sentiment-ai:ci
+          for i in $(seq 1 30); do curl -sf 127.0.0.1:8001/health && break; sleep 1; done
+          curl -sf -X POST 127.0.0.1:8001/predict -H 'Content-Type: application/json' \
+            -d '{"text": "super bon excellent parfait adore bien aime"}' | tee /dev/stderr | grep -q '"score":1.0'
+
+  monitoring:
+    name: Prometheus scrapes the API and loads the alert rules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate configuration and rules
+        run: |
+          docker run --rm -v "$PWD/monitoring:/m:ro" --entrypoint promtool prom/prometheus:v3.16.0 check config /m/prometheus.yml
+          docker run --rm -v "$PWD/monitoring:/m:ro" --entrypoint promtool prom/prometheus:v3.16.0 check rules /m/alerts.yml
+      - name: Start the API and the monitoring stack
+        run: |
+          docker network create cicd-network
+          docker build --target runtime -t sentiment-ai:latest .
+          docker run -d --name sentiment-staging --network cicd-network sentiment-ai:latest
+          GRAFANA_ADMIN_PASSWORD="$(openssl rand -hex 16)" docker compose -f monitoring/docker-compose.yml up -d
+      - name: Target is up, rules are loaded, Grafana is healthy
+        run: |
+          for i in $(seq 1 24); do
+            curl -s 'http://127.0.0.1:9090/api/v1/query?query=up%7Bjob%3D%22sentiment-ai%22%7D' \
+              | grep -Eq '"value":.[0-9.]+,"1"' && ok=1 && break
+            sleep 5
+          done
+          test "${ok:-0}" = 1 || { docker logs prometheus; exit 1; }
+          curl -s http://127.0.0.1:9090/api/v1/rules | grep -q HighErrorRate
+          curl -sf http://127.0.0.1:3000/api/health
+          test "$(curl -s -o /dev/null -w '%{http_code}' -u admin:admin http://127.0.0.1:3000/api/user)" = 401
+
+  terraform:
+    name: Terraform fmt and validate
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.3
+      - run: terraform fmt -check -diff
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+
+  secrets:
+    name: gitleaks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

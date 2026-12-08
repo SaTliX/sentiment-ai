@@ -1,14 +1,14 @@
 output "container_id" {
-  description = "ID du conteneur staging"
+  description = "Staging container ID"
   value       = docker_container.sentiment_staging.id
 }
 
 output "app_url" {
-  description = "URL de l'application staging"
-  value       = "http://localhost:${var.app_port}"
+  description = "Staging application URL"
+  value       = "http://127.0.0.1:${var.app_port}"
 }
 
 output "network_name" {
-  description = "Nom du reseau Docker cree"
+  description = "Docker network name"
   value       = docker_network.cicd.name
 }

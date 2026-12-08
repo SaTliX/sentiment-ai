@@ -1,4 +1,4 @@
-﻿from fastapi import FastAPI
+from fastapi import FastAPI
 from prometheus_fastapi_instrumentator import Instrumentator
 from prometheus_client import Counter, Gauge, Histogram
 from src.schemas import PredictionRequest, PredictionResponse
@@ -10,17 +10,17 @@ model = SentimentModel()
 
 predictions_total = Counter(
     "sentiment_predictions_total",
-    "Nombre total de predictions",
+    "Total number of predictions",
     ["label", "status"]
 )
 confidence_gauge = Gauge(
     "sentiment_confidence_score",
-    "Score de confiance de la derniere prediction",
+    "Confidence score of the last prediction",
     ["label"]
 )
 prediction_duration = Histogram(
     "sentiment_prediction_duration_seconds",
-    "Duree des predictions en secondes",
+    "Prediction duration in seconds",
     buckets=[0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5]
 )
 
@@ -34,10 +34,10 @@ def health():
 
 @app.post("/predict", response_model=PredictionResponse)
 def predict(request: PredictionRequest):
-    start = time.time()
+    start = time.perf_counter()
     try:
         result = model.predict(request.text)
-        duration = time.time() - start
+        duration = time.perf_counter() - start
         predictions_total.labels(label=result["label"], status="ok").inc()
         confidence_gauge.labels(label=result["label"]).set(result["score"])
         prediction_duration.observe(duration)

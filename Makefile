@@ -1,24 +1,19 @@
 IMAGE_NAME = sentiment-ai
-PORT = 8080
 
-.PHONY: build run test stop clean tag
+.PHONY: build test run stop clean
 
 build:
-	docker build -t $(IMAGE_NAME):latest .
-
-run:
-	docker compose up -d
+	docker build --target runtime -t $(IMAGE_NAME):latest .
 
 test:
-	docker run --rm -v ${PWD}:/app -w /app $(IMAGE_NAME):latest pytest tests/ -v --cov=src --cov-report=term-missing
+	docker build --target test -t $(IMAGE_NAME):test .
+	docker run --rm $(IMAGE_NAME):test
+
+run: build
+	docker compose up -d
 
 stop:
 	docker compose down
 
-clean:
-	docker compose down
-	docker rmi $(IMAGE_NAME):latest || true
-
-tag:
-	git tag -a v0.1.0 -m "Initial SentimentAI release"
-	git push origin v0.1.0
+clean: stop
+	docker rmi $(IMAGE_NAME):latest $(IMAGE_NAME):test || true
