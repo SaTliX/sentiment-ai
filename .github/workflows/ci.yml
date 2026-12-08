@@ -65,6 +65,8 @@ jobs:
           docker run -d --name sentiment-staging --network cicd-network sentiment-ai:latest
           GRAFANA_ADMIN_PASSWORD="$(openssl rand -hex 16)" docker compose -f monitoring/docker-compose.yml up -d
       - name: Target is up, rules are loaded, Grafana is healthy
+        env:
+          GRAFANA_DEFAULT_PASSWORD: admin  # must be rejected
         run: |
           for i in $(seq 1 24); do
             curl -s 'http://127.0.0.1:9090/api/v1/query?query=up%7Bjob%3D%22sentiment-ai%22%7D' \
@@ -74,7 +76,7 @@ jobs:
           test "${ok:-0}" = 1 || { docker logs prometheus; exit 1; }
           curl -s http://127.0.0.1:9090/api/v1/rules | grep -q HighErrorRate
           curl -sf http://127.0.0.1:3000/api/health
-          test "$(curl -s -o /dev/null -w '%{http_code}' -u admin:admin http://127.0.0.1:3000/api/user)" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' -u "admin:${GRAFANA_DEFAULT_PASSWORD}" http://127.0.0.1:3000/api/user)" = 401
 
   terraform:
     name: Terraform fmt and validate
